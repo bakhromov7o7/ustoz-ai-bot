@@ -92,6 +92,21 @@ async function getTopicVideos(topicId) {
   return result.rows;
 }
 
+async function getTopicTexts(topicId) {
+  const result = await query(
+    `
+      select *
+      from topic_materials
+      where topic_id = $1
+        and raw_text is not null
+      order by id asc
+    `,
+    [topicId],
+  );
+
+  return result.rows;
+}
+
 async function getKnowledgeChunks(topicId) {
   const result = await query(
     `
@@ -109,6 +124,7 @@ async function getKnowledgeChunks(topicId) {
 module.exports = {
   getKnowledgeChunks,
   getTopicVideos,
+  getTopicTexts,
   saveTextMaterial,
   saveVideoMaterial,
 };

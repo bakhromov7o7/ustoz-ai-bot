@@ -17,7 +17,7 @@ const {
   listTopicsForStudent,
   studentHasTopicAccess,
 } = require("./repositories/topics");
-const { getKnowledgeChunks, getTopicVideos, saveTextMaterial, saveVideoMaterial } = require("./repositories/materials");
+const { getKnowledgeChunks, getTopicVideos, getTopicTexts, saveTextMaterial, saveVideoMaterial } = require("./repositories/materials");
 const { clearPendingAction, getStudentSession, getUserState, setActiveTopic, setPendingAction, setPreferredLanguage, upsertStudentSession } = require("./repositories/state");
 const {
   createQuizAttempt,
@@ -56,8 +56,11 @@ const { sleep } = require("./utils/time");
 
 const SUPERADMIN_MENU = {
   keyboard: [
-    [{ text: "Employee qo'shish" }],
-    [{ text: "Yordam" }],
+    [{ text: "Employee qo'shish" }, { text: "Yordam" }],
+    [{ text: "Mavzu yaratish" }, { text: "Mavzularim" }],
+    [{ text: "Student qo'shish" }, { text: "Studentga biriktirish" }],
+    [{ text: "Natijalar" }, { text: "Kuchsiz studentlar" }],
+    [{ text: "Aktiv mavzu" }, { text: "Bekor qilish" }],
   ],
   resize_keyboard: true,
 };
@@ -98,7 +101,7 @@ function getRoleMenu(role) {
 
 function roleHelp(role) {
   if (role === "superadmin") {
-    return "Superadmin panel. Pastdagi tugmadan tanlang.";
+    return "Superadmin panel. O'zingiz employee qo'shishingiz hamda employee funksiyalarini to'liq bajarishingiz mumkin.";
   }
 
   if (role === "employee") {
@@ -120,7 +123,7 @@ function formatTopicList(topics, emptyText) {
 
 function formatEmployeeTopicList(topics, activeTopicId) {
   if (!topics.length) {
-    return "Hozircha mavzu yo'q. Avval /newtopic <nom> yozing.";
+    return "Hozircha mavzu yo'q. Avval 'Mavzu yaratish' tugmasini bosing.";
   }
 
   return topics
@@ -148,12 +151,18 @@ function buildTopicInlineKeyboard(topics, mode) {
   const buttonLabel = mode === "employee" ? "Aktiv qilish" : "Tanlash";
 
   return {
-    inline_keyboard: topics.map((topic) => [
-      {
-        text: `${buttonLabel}: ${topic.title}`,
-        callback_data: `${prefix}:${topic.id}`,
-      },
-    ]),
+    inline_keyboard: topics.map((topic) => {
+      if (mode === "employee") {
+        return [
+          { text: `${buttonLabel}: ${topic.title}`, callback_data: `${prefix}:${topic.id}` },
+          { text: "✏️", callback_data: `edit_topic:${topic.id}` },
+          { text: "🗑", callback_data: `del_topic:${topic.id}` }
+        ];
+      }
+      return [
+        { text: `${buttonLabel}: ${topic.title}`, callback_data: `${prefix}:${topic.id}` },
+      ];
+    }),
   };
 }
 
@@ -639,6 +648,46 @@ class UstozBot {
       return;
     }
 
+    if (action === "del_topic" && topicId) {
+      await setPendingAction({
+        userId: actor.id,
+        pendingAction: "confirm_delete_topic",
+        pendingTopicId: topicId,
+      });
+      await answerCallbackQuery(callbackQuery.id);
+      await sendMessage(
+        callbackQuery.message.chat.id,
+        `Mavzuni haqiqatdan o'chirasizmi?\n(Tasdiqlash uchun 'ha' deb yozing, bekor qilish uchun 'Bekor qilish' tugmasini bosing)`,
+        { reply_markup: getRoleMenu(actor.role) },
+      );
+      return;
+    }
+
+    if (action === "topic_ready") {
+      await answerCallbackQuery(callbackQuery.id, "Mavzu to'liq tayyor.");
+      await sendMessage(
+        callbackQuery.message.chat.id,
+        "Mavzu yakunlandi! Endi uni o'quvchilarga ko'rinadi va bemalol foydalanish mumkin.",
+        { reply_markup: getRoleMenu(actor.role) }
+      );
+      return;
+    }
+
+    if (action === "edit_topic" && topicId) {
+      await setPendingAction({
+        userId: actor.id,
+        pendingAction: "editing_topic_title",
+        pendingTopicId: topicId,
+      });
+      await answerCallbackQuery(callbackQuery.id);
+      await sendMessage(
+        callbackQuery.message.chat.id,
+        `Mavzuning yangi nomini yuboring:`,
+        { reply_markup: getRoleMenu(actor.role) },
+      );
+      return;
+    }
+
     if (action === "student_select_topic" && topicId) {
       await answerCallbackQuery(callbackQuery.id, "Mavzu tanlandi.");
       await this.selectTopicForStudent({
@@ -800,7 +849,7 @@ class UstozBot {
 
     if (normalizedText === "yordam") {
       await this.sendRoleMenu({ actor, chatId });
-      return;
+      return true;
     }
 
     if (normalizedText === "employee qo'shish") {
@@ -811,7 +860,7 @@ class UstozBot {
       await sendMessage(chatId, "1/1 Employee ma'lumotini yuboring:\ntelegram_id | ism", {
         reply_markup: getRoleMenu(actor.role),
       });
-      return;
+      return true;
     }
 
     if (state?.pending_action === "adding_employee") {
@@ -822,7 +871,7 @@ class UstozBot {
         await sendMessage(chatId, "Format: telegram_id | ism", {
           reply_markup: getRoleMenu(actor.role),
         });
-        return;
+        return true;
       }
 
       const employee = await createManagedUser({
@@ -839,14 +888,14 @@ class UstozBot {
         chatId,
         extraText: `Employee qo'shildi: ${employee.full_name} (${employee.telegram_user_id})`,
       });
-      return;
+      return true;
     }
 
-    await this.sendRoleMenu({ actor, chatId });
+    return false;
   }
 
   async handleAddStudent({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -884,7 +933,7 @@ class UstozBot {
   }
 
   async handleNewTopic({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -924,7 +973,7 @@ class UstozBot {
   }
 
   async handleListEmployeeTopics({ actor, chatId }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -937,7 +986,7 @@ class UstozBot {
   }
 
   async handleUseTopic({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -973,7 +1022,7 @@ class UstozBot {
   }
 
   async handleAssignTopic({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -1036,7 +1085,7 @@ class UstozBot {
   }
 
   async handlePrepareVideoUpload({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -1070,7 +1119,7 @@ class UstozBot {
   }
 
   async handlePrepareTextUpload({ actor, chatId, argsText }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu buyruq faqat employee uchun.");
       return;
     }
@@ -1163,6 +1212,7 @@ class UstozBot {
     });
 
     const videos = await getTopicVideos(topic.id);
+    const texts = await getTopicTexts(topic.id);
 
     await sendMessage(
       chatId,
@@ -1181,6 +1231,17 @@ class UstozBot {
       },
     );
 
+    for (const txt of texts) {
+      if (txt.raw_text) {
+        let textToSend = txt.raw_text;
+        while (textToSend.length > 0) {
+          const chunk = textToSend.slice(0, 4000);
+          textToSend = textToSend.slice(4000);
+          await sendMessage(chatId, chunk);
+        }
+      }
+    }
+
     for (const video of videos) {
       if (video.telegram_file_id) {
         await sendVideo(chatId, video.telegram_file_id, video.title || topic.title);
@@ -1194,7 +1255,7 @@ class UstozBot {
   }
 
   async handleVideoMessage({ actor, chatId, message }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Video qabul qilindi, lekin hozircha video yuklash faqat employee uchun ochiq.");
       return;
     }
@@ -1216,7 +1277,7 @@ class UstozBot {
     }
 
     if (!topicId) {
-      await sendMessage(chatId, "Avval /newtopic oching yoki /use <topic_id> bilan mavzuni aktiv qiling.");
+      await sendMessage(chatId, "Avval 'Mavzu yaratish' tugmasini bosing yoki 'Mavzularim' orqali mavzuni aktiv qiling.");
       return;
     }
 
@@ -1252,12 +1313,19 @@ class UstozBot {
       video,
     });
 
+    const inlineKeyboard = {
+      inline_keyboard: [
+        [
+          { text: "✅ Tayyor", callback_data: "topic_ready" },
+          { text: "🗑 O'chirish", callback_data: `del_topic:${topicId}` }
+        ]
+      ]
+    };
+
     await sendMessage(
       chatId,
-      transcriptStatus,
-      {
-        reply_markup: getRoleMenu(actor.role),
-      },
+      transcriptStatus + `\n\nMa'lumotlar saqlandi! Yana qo'shimcha material yuborishingiz ham mumkin.\nAgar barchasi tayyor bo'lsa "Tayyor" tugmasini bosing yoki o'chirishni tanlang.`,
+      { reply_markup: inlineKeyboard }
     );
   }
 
@@ -1314,7 +1382,10 @@ class UstozBot {
 
   async handleTextMessage({ actor, chatId, message }) {
     if (actor.role === "superadmin") {
-      await this.handleSuperadminTextMessage({ actor, chatId, message });
+      const handled = await this.handleSuperadminTextMessage({ actor, chatId, message });
+      if (!handled) {
+        await this.handleEmployeeTextMessage({ actor, chatId, message });
+      }
       return;
     }
 
@@ -1335,7 +1406,7 @@ class UstozBot {
     const state = await getUserState(actor.id);
 
     if (!state?.active_topic_id) {
-      await sendMessage(chatId, "Aktiv mavzu yo'q. /newtopic qiling yoki Mavzularimdan tanlang.", {
+      await sendMessage(chatId, "Aktiv mavzu yo'q. 'Mavzu yaratish' tugmasini bosing yoki Mavzularimdan tanlang.", {
         reply_markup: getRoleMenu(actor.role),
       });
       return;
@@ -1475,7 +1546,7 @@ class UstozBot {
   }
 
   async showEmployeeResults({ actor, chatId }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu bo'lim faqat employee uchun.");
       return;
     }
@@ -1491,7 +1562,7 @@ class UstozBot {
   }
 
   async showWeakStudents({ actor, chatId }) {
-    if (actor.role !== "employee") {
+    if (actor.role !== "employee" && actor.role !== "superadmin") {
       await sendMessage(chatId, "Bu bo'lim faqat employee uchun.");
       return;
     }
@@ -1748,7 +1819,7 @@ class UstozBot {
         userId: actor.id,
         pendingAction: "creating_topic_title",
       });
-      await sendMessage(chatId, "1/2 Mavzu nomini yuboring.", {
+      await sendMessage(chatId, "Mavzuning qisqacha nomini yuboring (Masalan: 'Mustaqillik bayrami', Max 200 harf):", {
         reply_markup: getRoleMenu(actor.role),
       });
       return;
@@ -1787,34 +1858,65 @@ class UstozBot {
     }
 
     if (state?.pending_action === "creating_topic_title") {
+      const title = message.text.trim();
+      if (title.length > 200 || title.includes("\\n") || title.includes("\\r")) {
+        await sendMessage(
+          chatId,
+          "Mavzu nomi juda uzun! Iltimos, bu yerga haqiqiy dars materialini tashlamang. Faqatgina qisqacha nom kiriting (Maks 200 belgi).",
+          { reply_markup: getRoleMenu(actor.role) }
+        );
+        return;
+      }
+
+      const topic = await createTopic({
+        employeeUserId: actor.id,
+        title,
+        description: null,
+      });
+
+      await setActiveTopic(actor.id, topic.id);
       await setPendingAction({
         userId: actor.id,
-        pendingAction: "creating_topic_description",
-        pendingTitle: message.text.trim(),
+        pendingAction: "awaiting_text",
+        pendingTopicId: topic.id,
+        pendingTitle: topic.title,
       });
-      await sendMessage(chatId, "2/2 Izoh yuboring. Kerak bo'lmasa `-` deb yozing.", {
-        reply_markup: getRoleMenu(actor.role),
-      });
+      
+      await sendMessage(
+        chatId,
+        `Mavzu yaratildi: #${topic.id} - ${topic.title}\n\nAjoyib! Endi shu mavzuga oid dars matni va YouTube havolalarini pastga bitta xabar ko'rinishida jo'nating.`,
+        { reply_markup: getRoleMenu(actor.role) }
+      );
       return;
     }
 
-    if (state?.pending_action === "creating_topic_description") {
-      const description = text === "-" ? null : message.text.trim();
-      const topic = await createTopic({
-        employeeUserId: actor.id,
-        title: state.pending_title,
-        description,
-      });
-
+    if (state?.pending_action === "editing_topic_title" && state.pending_topic_id) {
+      const { updateTopicTitle } = require("./repositories/topics");
+      const topic = await updateTopicTitle(state.pending_topic_id, message.text.trim());
       await clearPendingAction(actor.id);
-      await setActiveTopic(actor.id, topic.id);
-      await sendMessage(
-        chatId,
-        `Mavzu yaratildi va aktiv qilindi: #${topic.id} - ${topic.title}\nEndi text yoki video'ni oddiy yuboravering.`,
-        {
-          reply_markup: getRoleMenu(actor.role),
-        },
-      );
+      if (topic) {
+        await sendMessage(chatId, `Mavzu nomi yangilandi: ${topic.title}`, { reply_markup: getRoleMenu(actor.role) });
+      } else {
+        await sendMessage(chatId, "Mavzu topilmadi.", { reply_markup: getRoleMenu(actor.role) });
+      }
+      return;
+    }
+
+    if (state?.pending_action === "confirm_delete_topic" && state.pending_topic_id) {
+      if (normalizedText === "ha") {
+        const { archiveTopic } = require("./repositories/topics");
+        await archiveTopic(state.pending_topic_id);
+        await clearPendingAction(actor.id);
+        
+        if (state.active_topic_id === state.pending_topic_id) {
+          await setActiveTopic(actor.id, null);
+        }
+        
+        await sendMessage(chatId, "Mavzu o'chirildi.", { reply_markup: getRoleMenu(actor.role) });
+      } else {
+        await clearPendingAction(actor.id);
+        await sendMessage(chatId, "Mavzuni o'chirish bekor qilindi.", { reply_markup: getRoleMenu(actor.role) });
+      }
       return;
     }
 
@@ -1890,7 +1992,7 @@ class UstozBot {
         userId: actor.id,
         pendingAction: "creating_topic_title",
       });
-      await sendMessage(chatId, "1/2 Mavzu nomini yuboring.", {
+      await sendMessage(chatId, "Mavzuning qisqacha nomini yuboring (Masalan: 'Mustaqillik bayrami', Max 200 harf):", {
         reply_markup: getRoleMenu(actor.role),
       });
       return;
@@ -1939,12 +2041,20 @@ class UstozBot {
         await setActiveTopic(actor.id, state.active_topic_id);
       }
     }
+
+    const inlineKeyboard = {
+      inline_keyboard: [
+        [
+          { text: "✅ Tayyor", callback_data: "topic_ready" },
+          { text: "🗑 O'chirish", callback_data: `del_topic:${topicId}` }
+        ]
+      ]
+    };
+
     await sendMessage(
       chatId,
-      `Text material saqlandi. ${chunks.length} ta knowledge chunk yaratildi.`,
-      {
-        reply_markup: getRoleMenu(actor.role),
-      },
+      `Ma'lumotlar saqlandi! Yana qo'shimcha material yuborishingiz ham mumkin.\n\nAgar barchasi tayyor bo'lsa "Tayyor" tugmasini bosing yoki o'chirishni tanlang.`,
+      { reply_markup: inlineKeyboard }
     );
   }
 

@@ -19,6 +19,7 @@ async function listTopicsByEmployee(employeeUserId) {
       select *
       from topics
       where employee_user_id = $1
+        and status != 'archived'
       order by id desc
     `,
     [employeeUserId],
@@ -75,6 +76,7 @@ async function listTopicsByEmployeeWithStats(employeeUserId) {
         group by topic_id
       ) as quiz_stats on quiz_stats.topic_id = topics.id
       where topics.employee_user_id = $1
+        and topics.status != 'archived'
       order by topics.id desc
     `,
     [employeeUserId],
@@ -160,6 +162,36 @@ async function studentHasTopicAccess(studentUserId, topicId) {
   return Boolean(result.rows[0]);
 }
 
+async function updateTopicTitle(topicId, title) {
+  const result = await query(
+    `
+      update topics
+      set title = $2,
+          updated_at = now()
+      where id = $1
+      returning *
+    `,
+    [topicId, title],
+  );
+
+  return result.rows[0] || null;
+}
+
+async function archiveTopic(topicId) {
+  const result = await query(
+    `
+      update topics
+      set status = 'archived',
+          updated_at = now()
+      where id = $1
+      returning *
+    `,
+    [topicId],
+  );
+
+  return result.rows[0] || null;
+}
+
 module.exports = {
   assignTopicToStudent,
   createTopic,
@@ -169,4 +201,6 @@ module.exports = {
   listTopicsByEmployeeWithStats,
   listTopicsForStudent,
   studentHasTopicAccess,
+  updateTopicTitle,
+  archiveTopic,
 };
