@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node --env-file=.env src/index.js",
     "db:migrate": "node --env-file=.env src/scripts/migrate.js",
+    "db:clean": "node --env-file=.env src/scripts/clean-db.js",
     "check": "node --check src/index.js && node --check src/bot.js && node --check src/config.js && node --check src/db.js && node --check src/services/telegram-api.js && node --check src/services/openai-service.js && node --check src/repositories/users.js && node --check src/repositories/topics.js && node --check src/repositories/materials.js && node --check src/repositories/state.js && node --check src/repositories/quiz.js && node --check src/utils/text.js && node --check src/utils/chunking.js && node --check src/utils/time.js && node --check src/scripts/migrate.js"
   },
   "keywords": [
