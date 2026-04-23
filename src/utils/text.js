@@ -151,8 +151,12 @@ function isUncertainAnswer(text) {
   return patterns.some((pattern) => value.includes(pattern));
 }
 
+function cleanText(text) {
+  return String(text || "").replace(/\s+/g, " ").trim();
+}
+
 function shortText(text, maxLength = 120) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  const clean = cleanText(text);
 
   if (clean.length <= maxLength) {
     return clean;
@@ -163,6 +167,7 @@ function shortText(text, maxLength = 120) {
 
 module.exports = {
   buildTelegramDisplayName,
+  cleanText,
   extractJsonCandidate,
   isAffirmative,
   isQuizRequest,

@@ -154,3 +154,24 @@ create table if not exists notification_logs (
   payload jsonb,
   created_at timestamptz not null default now()
 );
+
+do $$
+begin
+  if not exists (select 1 from pg_type where typname = 'application_status') then
+    create type application_status as enum ('pending', 'approved', 'rejected');
+  end if;
+end $$;
+
+create table if not exists student_applications (
+  id bigserial primary key,
+  telegram_user_id bigint not null,
+  full_name varchar(255) not null,
+  username varchar(255),
+  status application_status not null default 'pending',
+  reviewed_by_user_id bigint references users(id),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz
+);
+
+create index if not exists idx_student_applications_status on student_applications(status);
+create index if not exists idx_student_applications_telegram on student_applications(telegram_user_id);

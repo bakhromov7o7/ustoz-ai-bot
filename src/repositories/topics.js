@@ -131,17 +131,18 @@ async function assignTopicToStudent({ studentUserId, topicId, assignedByUserId }
   return result.rows[0];
 }
 
-async function listTopicsForStudent(studentUserId) {
+async function listTopicsForStudent(_studentUserId) {
+  return listAllActiveTopics();
+}
+
+async function listAllActiveTopics() {
   const result = await query(
     `
-      select topics.*
-      from student_topic_access
-      join topics on topics.id = student_topic_access.topic_id
-      where student_topic_access.student_user_id = $1
-        and topics.status = 'active'
-      order by topics.id desc
+      select *
+      from topics
+      where status = 'active'
+      order by id desc
     `,
-    [studentUserId],
   );
 
   return result.rows;
@@ -197,6 +198,7 @@ module.exports = {
   createTopic,
   getTopicById,
   getTopicByIdForEmployee,
+  listAllActiveTopics,
   listTopicsByEmployee,
   listTopicsByEmployeeWithStats,
   listTopicsForStudent,

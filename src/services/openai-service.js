@@ -95,20 +95,70 @@ function getTeachingModeInstruction(mode, language) {
 
 function extractResponseText(data) {
   if (typeof data?.output_text === "string" && data.output_text.trim()) {
-    return data.output_text.trim();
+    return cleanThinkingFromResponse(data.output_text.trim());
   }
 
   const parts = [];
 
   for (const item of data?.output || []) {
+    // Skip reasoning/thinking blocks — only take 'message' type
+    if (item?.type === "reasoning" || item?.role === "reasoning") {
+      continue;
+    }
+
     for (const content of item?.content || []) {
+      // Skip thinking-type content blocks
+      if (content?.type === "thinking" || content?.type === "reasoning") {
+        continue;
+      }
+
       if (typeof content?.text === "string" && content.text.trim()) {
         parts.push(content.text.trim());
       }
     }
   }
 
-  return parts.join("\n").trim();
+  const raw = parts.join("\n").trim();
+  return cleanThinkingFromResponse(raw);
+}
+
+function cleanThinkingFromResponse(text) {
+  if (!text) return text;
+
+  // Remove <think>...</think> or <thinking>...</thinking> blocks
+  let cleaned = text
+    .replace(/<think[^>]*>[\s\S]*?<\/think[^>]*>/gi, "")
+    .replace(/<thinking[^>]*>[\s\S]*?<\/thinking[^>]*>/gi, "")
+    .trim();
+
+  // Remove lines that look like internal reasoning (common patterns)
+  const lines = cleaned.split("\n");
+  const filteredLines = [];
+  let skipMode = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    // Skip lines that are clearly AI reasoning/meta-commentary
+    if (
+      /^(User asks|Need to|I should|Let me|I need to|I'll|The user|Thinking:)/i.test(trimmed) &&
+      filteredLines.length === 0
+    ) {
+      skipMode = true;
+      continue;
+    }
+
+    // Once we hit actual content, stop skipping
+    if (skipMode && trimmed.length > 0 && !/^(User asks|Need to|I should|Let me|I need to|I'll|The user|Thinking:)/i.test(trimmed)) {
+      skipMode = false;
+    }
+
+    if (!skipMode) {
+      filteredLines.push(line);
+    }
+  }
+
+  return filteredLines.join("\n").trim() || cleaned;
 }
 
 async function requestText({ systemPrompt, userPrompt, reasoningEffort = "low" }) {
@@ -212,6 +262,7 @@ async function answerTopicQuestion({ topic, chunks, question, languageCode = "uz
       language.instruction,
       getTeachingModeInstruction(teachingMode, language),
       "Contextda bo'lmagan faktni o'zing to'qib yozma.",
+      "MUHIM: O'z fikrlash jarayoningni ko'rsatma. Faqat yakuniy javobni yoz. 'User asks...', 'Need to...', 'Let me think...' kabi meta-izohlar yozma.",
     ].join(" "),
     userPrompt: [
       `Mavzu: ${topic.title}`,

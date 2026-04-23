@@ -100,11 +100,41 @@ async function listManagedUsersByRole({ createdByUserId, role }) {
   return result.rows;
 }
 
+async function listAllStudents() {
+  const result = await query(
+    `
+      select *
+      from users
+      where role = 'student'
+        and is_active = true
+      order by full_name asc, id asc
+    `,
+  );
+
+  return result.rows;
+}
+
+async function listAllEmployeesAndSuperadmins() {
+  const result = await query(
+    `
+      select *
+      from users
+      where role in ('employee', 'superadmin')
+        and is_active = true
+      order by id asc
+    `,
+  );
+
+  return result.rows;
+}
+
 module.exports = {
   createManagedUser,
   ensureSuperadmin,
   findAnySuperadmin,
   findByTelegramUserId,
+  listAllEmployeesAndSuperadmins,
+  listAllStudents,
   listManagedUsersByRole,
   touchKnownUser,
 };
